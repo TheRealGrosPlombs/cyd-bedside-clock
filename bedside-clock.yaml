@@ -321,9 +321,11 @@ display:
       } else {
         // ---------------- the clock ----------------
         // HA time if it has arrived, otherwise NTP, so a missing API link
-        // costs the weather but not the clock.
+        // costs the weather but not the clock. The HA clock doubles as a link
+        // detector: its time only ever arrives over the API connection.
         ESPTime t = id(ha_time).now();
-        if (!t.is_valid())
+        const bool ha_link = t.is_valid();
+        if (!ha_link)
           t = id(sntp_time).now();
         if (t.is_valid()) {
           // One string, centred. Arimo's space and colon have the same 28 px
@@ -342,7 +344,7 @@ display:
         // means changing two numbers.
         std::string c = id(weather_condition).state;
         const Color col = id(c_dim);
-        const int ix = 112, iy = 166;   // group centred on x=160 with the temp at 189
+        const int ix = 100, iy = 166;   // icon box; a 3-digit temp at x=189 still clears it
         const int cx = ix + 20, cy = iy + 18;
 
         // static tables: no <cmath> needed inside a lambda for 8 compass rays
@@ -406,10 +408,18 @@ display:
         }
 
         char tb[12];
-        if (!id(outside_temp).has_state())
+        if (!id(outside_temp).has_state()) {
           snprintf(tb, sizeof(tb), "--");
-        else
-          snprintf(tb, sizeof(tb), "%.0f\xc2\xb0" "C", id(outside_temp).state);
+          // Say which of the two failures it is, on the panel itself, so
+          // diagnosing this does not need the log viewer: no HA link at all,
+          // or a link that is not delivering the attribute.
+          it.print(W / 2, 212, id(f16), id(c_faint), TextAlign::TOP_CENTER,
+                   ha_link ? "no weather data" : "no HA link", id(c_bg));
+        } else {
+          // one decimal: a bedside thermometer reading 3 when it is 2.9 is worse
+          // than useless at -18
+          snprintf(tb, sizeof(tb), "%.1f\xc2\xb0" "C", id(outside_temp).state);
+        }
         it.print(189, 176, id(f20), id(c_text), TextAlign::TOP_CENTER, tb, id(c_bg));
       }
 

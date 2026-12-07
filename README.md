@@ -83,8 +83,40 @@ orientation.
 
 ## Troubleshooting
 
-**`syncing time` and `--` for the temperature.** Both come from Home Assistant
-over the API, so this usually means the device is not linked to it yet:
+**`--` for the temperature.** The panel now tells you which failure it is,
+in small grey text under the weather row:
+
+| On screen | Meaning | Fix |
+|---|---|---|
+| `no HA link` | the API connection to HA is not up at all (the HA clock is also missing, so time is coming from NTP) | link the device to HA — see below |
+| `no weather data` | the link is up, but `weather.quebec_forecast` is not delivering the `temperature` attribute | use the template sensor below |
+
+The ESPHome `homeassistant` sensor subscribes at `setup_priority::AFTER_CONNECTION`,
+so it cannot receive anything before the API link exists — this is the usual cause.
+
+**A normal sensor instead of the attribute.** Importing an attribute works, but a
+plain state is simpler and immune to attribute plumbing. Add this in HA, then
+point `weather_entity` at it:
+
+```yaml
+# configuration.yaml
+template:
+  - sensor:
+      - name: Quebec outside temperature
+        unique_id: quebec_outside_temperature
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ state_attr('weather.quebec_forecast', 'temperature') }}"
+```
+
+```yaml
+# bedside-clock.yaml, substitutions
+weather_entity: sensor.quebec_outside_temperature
+```
+
+...and delete the `attribute: temperature` line, since a sensor's state is what
+you want. If the link itself is missing:
 
 1. ESPHome logs should show
    `[D][api.connection:...] Client 'Home Assistant' connected` within a few
