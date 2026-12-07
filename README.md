@@ -6,7 +6,7 @@ below it, and a backlight that fades down for the night — with a touch slider 
 set the brightness for day and night separately.
 
 ![day](preview/clock-day.png)
-![slider](preview/slider.png)
+![editor](preview/editor-day.png)
 
 More renders in `preview/`: `clock-night.png` (what the night level looks like),
 `clock-snow.png`, `clock-fog.png`.
@@ -19,7 +19,8 @@ More renders in `preview/`: `clock-night.png` (what the night level looks like),
 | Blink | the colon swaps for a space once a second — the clock looks alive without a seconds number |
 | Night | 22:00 → 09:00 uses the night level, 09:00 → 22:00 the day level |
 | Brightness | day and night levels are stored **separately** and survive reboots |
-| Slider | touch anywhere: a thin bar with a round knob appears, the % sits under the heading so your finger cannot hide it, and it stays up 5 s after you let go |
+| Editor | tap anywhere: DAY/NIGHT toggle, the % above the bar, a thin bar with a knob, and a DONE button. Only the bar changes the value; any other tap just keeps the screen up |
+| Per mode | the toggle picks which level you are setting, so day and night are set on the same screen without waiting for 21:00 |
 | Floor | nothing below 15 %, so the panel can never be dimmed into unreadability |
 | Weather | icon + temperature from `weather.quebec_forecast` |
 
@@ -37,12 +38,22 @@ different city, change the two `entity_id:` lines near the top of the file.
 
 ## Changing the levels
 
-These live in `globals:` and are what the slider writes:
+On the panel: tap anywhere → the toggle says which mode you are setting → drag the
+bar → **Done**. Flipping the toggle keeps whatever you set on the other side and
+jumps the bar to the stored value of the mode you just picked, previewing it on
+the backlight. Done returns to the clock and puts the backlight back to the level
+this time of day actually calls for.
+
+The defaults live in `globals:`:
 
 ```yaml
 g_day_bright    0.90   # 90 %
 g_night_bright  0.18   # 18 %
 ```
+
+The editor closes after 30 s of no touching, which is only a safety net (so the
+clock can never be left hidden) - **Done** is the normal way out. If the timeout
+fires it commits the value the same way Done does.
 
 The floor is the `0.15f` in three lambdas (touch, update, interval). It is
 deliberately repeated rather than shared, so the value is visible where it

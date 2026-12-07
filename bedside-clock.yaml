@@ -222,6 +222,19 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # Which mode the slider is editing. Deliberately separate from g_night (the
+  # mode the clock is actually in): you can set the day level at night and vice
+  # versa, and the applied brightness is only previewed while you drag.
+  - id: g_edit_night
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # Deadline for a one-off redraw, so pressing Done snaps back to the clock
+  # immediately instead of waiting for the next one-second tick.
+  - id: g_redraw_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
   # --- touch calibration -----------------------------------------------------
   # Four raw corner points are collected once, turned into a raw->screen mapping,
   # and the mapping is what gets restored from flash on every later boot. The raw
@@ -343,44 +356,107 @@ touchscreen:
             return;
           }
 
-          // ---------- normal operation: map this tap, then start the slider ----------
-          // Only x matters for the slider, but the same mapping gives y should
-          // anything ever need it: (raw_v - vmin) * (H-1) / (vmax - vmin).
-          // The dots sit 26 px inside the corners, so interpolate between their
-          // actual positions (26 .. W-27) rather than pretending they are edges.
-          const int W = id(tft).get_width();
+          // ---------- normal operation ----------
+          // The calibration dots sit 26 px inside the corners, so interpolate
+          // between their actual positions (26 .. W-27), not the screen edges.
+          const int W = id(tft).get_width(), H = id(tft).get_height();
           const int raw_h = id(g_cal_swap) ? touch.y_raw : touch.x_raw;
+          const int raw_v = id(g_cal_swap) ? touch.x_raw : touch.y_raw;
           float tx = 26.0f + (raw_h - id(g_cal_hmin)) * (float)(W - 53) /
                                  (id(g_cal_hmax) - id(g_cal_hmin));
+          float ty = 26.0f + (raw_v - id(g_cal_vmin)) * (float)(H - 53) /
+                                 (id(g_cal_vmax) - id(g_cal_vmin));
           if (tx < 0.0f) tx = 0.0f;
           if (tx > W - 1) tx = W - 1;
+          if (ty < 0.0f) ty = 0.0f;
+          if (ty > H - 1) ty = H - 1;
 
-          float frac = (tx - 24.0f) / 272.0f;   // 24..296 px = the track
-          if (frac < 0.0f) frac = 0.0f;
-          if (frac > 1.0f) frac = 1.0f;
-          const float min_b = 0.15f;           // the readability floor
-          float b = min_b + frac * (1.0f - min_b);
-          id(g_drag_bright) = b;
-          id(g_slider_until) = millis() + 5000;
-          // set_save(false)/set_publish(false): a drag fires dozens of times a
-          // second, and without this each event would write the light's restore
-          // state to flash and push a state update to Home Assistant.
-          auto call = id(backlight).make_call();
-          call.set_brightness(b);
-          call.set_save(false);
-          call.set_publish(false);
-          call.perform();
+          // Nothing is open: any tap brings the editor up, editing the mode the
+          // clock is actually in and starting from that mode's stored value.
+          if ((int32_t)(id(g_slider_until) - millis()) <= 0) {
+            id(g_edit_night) = id(g_night);
+            id(g_drag_bright) = id(g_night) ? id(g_night_bright) : id(g_day_bright);
+            id(g_slider_until) = millis() + 30000;
+            return;
+          }
+
+          // Something stays on screen while you work; Done or the idle timeout
+          // closes it. Geometry must match the display block above.
+          id(g_slider_until) = millis() + 30000;
+          id(g_redraw_until) = millis() + 300;
+
+          // ---- Done: persist this mode's value and go back to the clock ----
+          if (tx >= 110.0f && tx <= 210.0f && ty >= 168.0f && ty <= 208.0f) {
+            if (id(g_edit_night))
+              id(g_night_bright) = id(g_drag_bright);
+            else
+              id(g_day_bright) = id(g_drag_bright);
+            id(g_slider_until) = 0;
+            // The preview was for the mode being edited, which may not be the
+            // mode we are in - let the interval apply the real level again.
+            id(g_mode_applied) = false;
+            return;
+          }
+
+          // ---- DAY / NIGHT toggle: pick which value you are setting ----
+          if (ty >= 26.0f && ty <= 60.0f) {
+            const bool pick_night = tx >= 160.0f;
+            if (pick_night != id(g_edit_night)) {
+              // Keep what you set on the other side before switching away.
+              if (id(g_edit_night))
+                id(g_night_bright) = id(g_drag_bright);
+              else
+                id(g_day_bright) = id(g_drag_bright);
+              id(g_edit_night) = pick_night;
+              // Jump the slider to the stored value for the mode just picked,
+              // and show what that level actually looks like.
+              id(g_drag_bright) = pick_night ? id(g_night_bright) : id(g_day_bright);
+              auto call = id(backlight).make_call();
+              call.set_brightness(id(g_drag_bright));
+              call.set_save(false);
+              call.set_publish(false);
+              call.perform();
+            }
+            return;
+          }
+
+          // ---- the bar: the only region that changes the value ----
+          if (ty >= 112.0f && ty <= 146.0f) {
+            float frac = (tx - 24.0f) / 272.0f;   // 24..296 px = the track
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            const float min_b = 0.15f;            // the readability floor
+            float b = min_b + frac * (1.0f - min_b);
+            id(g_drag_bright) = b;
+            // set_save(false)/set_publish(false): a drag fires dozens of times a
+            // second, and without this each event would write the light's
+            // restore state to flash and push a state update to Home Assistant.
+            auto call = id(backlight).make_call();
+            call.set_brightness(b);
+            call.set_save(false);
+            call.set_publish(false);
+            call.perform();
+          }
+          // Anywhere else: the editor stays up and nothing changes.
 
     # Drag: state 1 is a fresh touch, 2 means the finger moved, 0 and 4+ are
     # the touch ending. Only 1 and 2 carry a usable position.
     on_update:
       - lambda: |-
           if (!id(g_cal_done)) return;   // calibration uses single taps only
+          if ((int32_t)(id(g_slider_until) - millis()) <= 0) return;
+          const int H = id(tft).get_height();
           const int dh_all = id(g_cal_hmax) - id(g_cal_hmin);
+          const int dv_all = id(g_cal_vmax) - id(g_cal_vmin);
           for (auto tp : touches) {
             if (tp.state > 2) continue;
             const int raw_h = id(g_cal_swap) ? tp.y_raw : tp.x_raw;
+            const int raw_v = id(g_cal_swap) ? tp.x_raw : tp.y_raw;
             float tx = 26.0f + (raw_h - id(g_cal_hmin)) * 267.0f / (float)dh_all;
+            float ty = 26.0f + (raw_v - id(g_cal_vmin)) * (float)(H - 53) / (float)dv_all;
+            // Dragging only counts on the bar - a finger sliding over the
+            // toggle or the Done button must not scrub the value.
+            if (ty < 112.0f || ty > 146.0f) continue;
             if (tx < 0.0f) tx = 0.0f;
             if (tx > 319.0f) tx = 319.0f;
             float frac = (tx - 24.0f) / 272.0f;
@@ -389,7 +465,7 @@ touchscreen:
             const float min_b = 0.15f;
             float b = min_b + frac * (1.0f - min_b);
             id(g_drag_bright) = b;
-            id(g_slider_until) = millis() + 5000;
+            id(g_slider_until) = millis() + 30000;
             auto call = id(backlight).make_call();
             call.set_brightness(b);
             call.set_save(false);
@@ -397,21 +473,11 @@ touchscreen:
             call.perform();
           }
 
-    # Letting go is the only moment anything is persisted - one flash write per
-    # adjustment, into the global that belongs to the mode we are in.
+    # Releasing does nothing on purpose: the value is committed by Done (or by
+    # the idle timeout), so a drag costs exactly one flash write.
     on_release:
       - lambda: |-
           if (!id(g_cal_done)) return;   // the fourth tap finishes calibration
-          if (id(g_night))
-            id(g_night_bright) = id(g_drag_bright);
-          else
-            id(g_day_bright) = id(g_drag_bright);
-          // publish once so HA shows the new level too
-          auto call = id(backlight).make_call();
-          call.set_brightness(id(g_drag_bright));
-          call.set_save(false);
-          call.perform();
-          id(g_slider_until) = millis() + 5000;   // stay up 5 s after letting go
 
 # --- display -----------------------------------------------------------------
 display:
@@ -457,21 +523,35 @@ display:
       const float min_b = 0.15f;
 
       if (slider_up) {
-        // ---------------- brightness slider ----------------
-        float cur = id(backlight).current_values.get_brightness();
-        if (cur < min_b) cur = min_b;
+        // ---------------- backlight editor ----------------
+        // Geometry is duplicated in the touch handler; the two must agree:
+        //   toggle   y 26..60,  DAY x 60..159, NIGHT x 161..260
+        //   value    y 72
+        //   bar      y 122..136 (+/-11 for the knob), touch band y 112..146
+        //   Done     x 110..210, y 168..208
+        const float cur = id(g_drag_bright);
+        const int tgl_y = 26, tgl_h = 34;
 
-        // Heading first, value underneath it, bar last. Reading order top to
-        // bottom means the number stays visible when a finger is on the bar.
-        it.print(W / 2, 55, id(f16), id(c_faint), TextAlign::TOP_CENTER, "BACKLIGHT", id(c_bg));
+        // The filled half is the mode you are editing. Text on the filled half
+        // gets the accent as its AA background, or its edges fringe dark.
+        if (id(g_edit_night)) {
+          it.rectangle(60, tgl_y, 99, tgl_h, id(c_track));
+          it.filled_rectangle(161, tgl_y, 99, tgl_h, id(c_accent));
+          it.print(109, tgl_y + 8, id(f16), id(c_dim), TextAlign::TOP_CENTER, "DAY", id(c_bg));
+          it.print(210, tgl_y + 8, id(f16), id(c_bg), TextAlign::TOP_CENTER, "NIGHT", id(c_accent));
+        } else {
+          it.filled_rectangle(60, tgl_y, 99, tgl_h, id(c_accent));
+          it.rectangle(161, tgl_y, 99, tgl_h, id(c_track));
+          it.print(109, tgl_y + 8, id(f16), id(c_bg), TextAlign::TOP_CENTER, "DAY", id(c_accent));
+          it.print(210, tgl_y + 8, id(f16), id(c_dim), TextAlign::TOP_CENTER, "NIGHT", id(c_bg));
+        }
 
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", (int)(cur * 100.0f + 0.5f));
-        it.print(W / 2, 77, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
+        it.print(W / 2, 72, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
 
-        // A thin bar with a round knob sitting at the value, rather than a tall
-        // filled block.
-        const int x0 = 24, x1 = W - 24, y0 = 135, h = 14;
+        // Thin bar, round knob at the value.
+        const int x0 = 24, x1 = W - 24, y0 = 122, h = 14;
         const int cy = y0 + h / 2;
         it.filled_rectangle(x0, y0, x1 - x0, h, id(c_track));
         int fill = (int)((x1 - x0) * (cur - min_b) / (1.0f - min_b));
@@ -479,8 +559,8 @@ display:
         it.filled_rectangle(x0, y0, fill, h, id(c_accent));
         it.filled_circle(x0 + fill, cy, 11, id(c_text));
 
-        it.print(W / 2, y0 + h + 20, id(f16), id(c_dim), TextAlign::TOP_CENTER,
-                 id(g_night) ? "night level" : "day level", id(c_bg));
+        it.filled_rectangle(110, 168, 100, 40, id(c_track));
+        it.print(160, 176, id(f20), id(c_accent), TextAlign::TOP_CENTER, "DONE", id(c_track));
 
       } else {
         // ---------------- the clock ----------------
@@ -635,6 +715,21 @@ interval:
           // the day/night logic must not dim the calibration screen.
           if (!id(g_cal_done)) return;
 
+          // The editor timed out: commit the value it was showing and put the
+          // panel back to the level this time of day actually calls for.
+          if (id(g_slider_until) != 0 && (int32_t)(id(g_slider_until) - millis()) <= 0) {
+            if (id(g_edit_night))
+              id(g_night_bright) = id(g_drag_bright);
+            else
+              id(g_day_bright) = id(g_drag_bright);
+            id(g_slider_until) = 0;
+            id(g_mode_applied) = false;
+          }
+
+          // While the editor is open it owns the backlight - the day/night logic
+          // must not overwrite the preview under the user's finger.
+          if ((int32_t)(id(g_slider_until) - millis()) > 0) return;
+
           // 22:00 -> 09:00 is night. Checked every second rather than with
           // on_time triggers, so a reboot or a late time sync still lands in
           // the right mode.
@@ -659,7 +754,11 @@ interval:
     then:
       - if:
           condition:
-            lambda: return (int32_t)(id(g_slider_until) - millis()) > 0 || !id(g_cal_done);
+            # g_redraw_until covers the one-off redraw after Done or a toggle
+            # tap, so the screen snaps back instead of waiting for the 1 s tick.
+            lambda: return (int32_t)(id(g_slider_until) - millis()) > 0 ||
+                           (int32_t)(id(g_redraw_until) - millis()) > 0 ||
+                           !id(g_cal_done);
           then:
             - component.update: tft
 
