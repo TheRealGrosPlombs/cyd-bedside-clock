@@ -95,6 +95,17 @@ in small grey text under the weather row:
 The ESPHome `homeassistant` sensor subscribes at `setup_priority::AFTER_CONNECTION`,
 so it cannot receive anything before the API link exists — this is the usual cause.
 
+**Adopted, `loaded`, but no entities and still `no data from HA`.** Reload the
+entry: *Settings → Devices & Services → ESPHome → ⋮ → Reload*. This cost a whole
+evening here: HA had cached the entity list from an older firmware on the same
+board, so the device record existed with zero entities and never re-subscribed.
+A reload re-reads the entity list and subscribes on the spot.
+
+Also worth knowing: the panel can show the right time with **no HA link at
+all**. `on_get_time_response` accepts a time from any API client, and the ESPHome
+Device Builder answers those requests too — so the time is not evidence of a
+connection. The temperature is.
+
 **A normal sensor instead of the attribute.** Importing an attribute works, but a
 plain state is simpler and immune to attribute plumbing. Add this in HA, then
 point `weather_entity` at it:
