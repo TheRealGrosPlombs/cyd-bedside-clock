@@ -178,7 +178,7 @@ font:
     id: f_time
     size: 100
     bpp: 4
-    glyphs: "0123456789: "   # space matters: it stands in for the colon when blinking
+    glyphs: "0123456789:"   # no space needed: the colon is painted out, not swapped
   - file: ${label_font}
     id: f20
     size: 20
@@ -582,12 +582,22 @@ display:
         if (!t.is_valid())
           t = id(sntp_time).now();
         if (t.is_valid()) {
-          // One string, centred. Arimo's space and colon have the same 28 px
-          // advance at this size, so swapping the colon for a space to blink it
-          // leaves the digits exactly where they were - no sideways twitch.
+          // The colon always stays in the string; blinking paints it out in the
+          // panel colour instead of swapping it for a space.
+          //
+          // The space swap was a trap: it only keeps the layout still when the
+          // font gives space and colon the same advance. Arimo does (28 px each),
+          // DIN 1451 does not, and the whole time jumped sideways every second.
+          // Painting out cannot depend on the font, because in a centred HH:MM
+          // the two digit pairs are equal width, so the colon's advance box sits
+          // exactly at the centre - the same place a lone ":" centred at 160
+          // lands. Measured 0.000 px apart in a font whose space is 25 px and
+          // colon 28 px.
           char buf[8];
-          snprintf(buf, sizeof(buf), "%02d%c%02d", t.hour, id(g_colon) ? ':' : ' ', t.minute);
+          snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
           it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, buf, id(c_bg));
+          if (!id(g_colon))
+            it.print(160, 30, id(f_time), id(c_bg), TextAlign::TOP_CENTER, ":", id(c_bg));
         } else {
           it.print(W / 2, 60, id(f20), id(c_faint), TextAlign::TOP_CENTER, "syncing time", id(c_bg));
         }

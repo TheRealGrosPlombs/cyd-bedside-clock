@@ -89,10 +89,10 @@ Two things to check the first time you flash a new face:
 
 - **Height and position.** `size: 100` with the text drawn at `y = 30` was tuned for
   Arimo. If DIN looks small or sits low, change the `size:` first, and `y` if needed.
-- **The blinking colon.** It works by swapping the colon for a space, which only
-  keeps the layout still if the font gives `space` and `:` the same advance (Arimo
-  does, both 28 px at size 100). If the time twitches sideways once a second, that is
-  this assumption breaking on the new font.
+- **The blinking colon** is font-independent: the colon always stays in the string
+  and the "off" phase paints it out in the panel colour. (An earlier version swapped
+  it for a space, which only holds still when `space` and `:` share an advance —
+  Arimo does, DIN 1451 does not, and the time jumped sideways once a second.)
 
 ## Touch calibration
 
