@@ -32,10 +32,10 @@ substitutions:
   # --- the clock itself: the two things worth tuning -------------------------
   # hex RRGGBB. Warm tones (FFD9A0, FFB86B) are gentler at night than off-white.
   # Keep it clearly lighter than the background or the AA edges go speckled.
-  clock_color: "E7EBF0"
+  clock_color: "6FC276"
   # px. Raising this makes the digits wider, so the time may stop fitting
   # between the margins - the string is centred, so it spills both sides evenly.
-  clock_size: "100"
+  clock_size: "150"
   # Labels, percentage, temperature and the calibration screen stay on Arimo:
   # DIN 1451 is a signage face and may not carry °, % or lowercase, and a glyph
   # missing from the file draws as a filled box.
