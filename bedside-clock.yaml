@@ -583,30 +583,35 @@ display:
         if (!t.is_valid())
           t = id(sntp_time).now();
         if (t.is_valid()) {
-          // The colon is the anchor, dead on the screen's centre line, and the
-          // two digit pairs are placed around it. That is the one layout where
-          // nothing depends on how wide the font makes a space, a colon or an
-          // individual digit - and where blinking is free, because the colon is
-          // simply not drawn rather than drawn over.
+          // One centred string, so the time as a whole stays optically centred -
+          // anchoring the layout on the colon instead made it lean, because with
+          // a proportional-digit face "13" and "42" are different widths.
           //
-          // Two earlier versions failed here for the same reason: the first
-          // swapped the colon for a space (moves, unless space and colon share an
-          // advance), the second painted it out at x=160 (misses, because in a
-          // centred HH:MM the colon is only at the centre if all four digits are
-          // the same width - DIN 1451's are not).
+          // The colon is blinked by painting it out in the panel colour, but its x
+          // is measured on every update rather than assumed to be the centre (that
+          // assumption is only true when all four digits are equally wide - DIN
+          // 1451's are not, so the erase used to land beside the colon and nothing
+          // appeared to blink).
           //
-          // The gap is the colon's own advance, measured from the font, plus 2 px
-          // of air, so the spacing is right for whatever face is dropped in.
-          int wc = 0, xoc = 0, basc = 0, hc = 0;
-          id(f_time)->measure(":", &wc, &xoc, &basc, &hc);
-          const int gap = wc / 2 + 2;
-          char hh[4], mm[4];
+          // Font::measure() reports width as "advance sum - x_offset", so the
+          // prefix advance needs that offset added back. Drawing the colon
+          // top-left at exactly its advance-box origin puts it precisely over
+          // itself, making the erase pixel-exact for any font.
+          char buf[8], hh[4], mm[4];
           snprintf(hh, sizeof(hh), "%02d", t.hour);
           snprintf(mm, sizeof(mm), "%02d", t.minute);
-          it.print(160 - gap, 30, id(f_time), id(c_text), TextAlign::TOP_RIGHT, hh, id(c_bg));
-          it.print(160 + gap, 30, id(f_time), id(c_text), TextAlign::TOP_LEFT, mm, id(c_bg));
-          if (id(g_colon))
-            it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, ":", id(c_bg));
+          snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
+
+          int w_all, xo_all, b_all, h_all;
+          int w_hh, xo_hh, b_hh, h_hh;
+          id(f_time)->measure(buf, &w_all, &xo_all, &b_all, &h_all);
+          id(f_time)->measure(hh, &w_hh, &xo_hh, &b_hh, &h_hh);
+          const int x_left = 160 - (w_all + xo_all) / 2;   // what TOP_CENTER resolves to
+          const int colon_x = x_left + w_hh + xo_hh;       // its advance-box origin
+
+          it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, buf, id(c_bg));
+          if (!id(g_colon))
+            it.print(colon_x, 30, id(f_time), id(c_bg), TextAlign::TOP_LEFT, ":", id(c_bg));
         } else {
           it.print(W / 2, 60, id(f20), id(c_faint), TextAlign::TOP_CENTER, "syncing time", id(c_bg));
         }

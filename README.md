@@ -90,6 +90,19 @@ Two things to check the first time you flash a new face:
 
 - **Height and position.** `size: 100` with the text drawn at `y = 30` was tuned for
   Arimo. If DIN looks small or sits low, change the `size:` first, and `y` if needed.
+- **The blinking colon.** The time is one centred string (so the clock as a whole
+  stays optically centred) and the colon's x is measured with `Font::measure()` on
+  every update, then painted out in the panel colour to blink. Measuring matters:
+  assuming the colon sits at the centre is only true when all four digits are the
+  same width. With Georgia's proportional figures the colon is 9 px off that
+  assumption, which is exactly enough for the erase to miss and the colon never to
+  blink. Note `measure()` reports `width` as *advance sum − x_offset*, so the prefix
+  advance needs the offset added back.
+
+Two things to check the first time you flash a new face:
+
+- **Height and position.** `size: 100` with the text drawn at `y = 30` was tuned for
+  Arimo. If DIN looks small or sits low, change the `size:` first, and `y` if needed.
 - **The blinking colon** is the anchor of the layout: it is drawn dead on the
   screen's centre line and the digits are placed around it, with the gap measured
   from the font's own colon advance. Blinking just skips that draw, so nothing can
