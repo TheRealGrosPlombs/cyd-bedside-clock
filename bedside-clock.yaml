@@ -509,7 +509,7 @@ display:
     spi_id: tft_spi
     cs_pin: GPIO15
     dc_pin: GPIO2
-    rotation: 270            # landscape, USB socket on the left
+    rotation: 90             # landscape, USB socket on the right (270 puts it left)
     color_depth: 16
     update_interval: 60s     # the 1 s interval below does the real updating
     lambda: |-

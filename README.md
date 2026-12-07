@@ -28,9 +28,10 @@ More renders in `preview/`: `clock-night.png` (what the night level looks like),
 
 1. Copy `secrets.example.yaml` to `secrets.yaml` and fill in your Wi‑Fi.
 2. ESPHome → **New device** → *Continue* → paste `bedside-clock.yaml`.
-3. Set `rotation:` to match how the board sits in its case (`270` is landscape
-   with the USB socket on the left; `0`/`180` give portrait 240 × 320, but the
-   layout below is written for landscape).
+3. Set `rotation:` to match how the board sits in its case: `90` is landscape
+   with the USB socket on the **right** (this is what the repo ships), `270` is
+   landscape with it on the left, and `0`/`180` give portrait 240 × 320 — which
+   the layout does not fit, since it is written for landscape.
 4. Flash over USB or OTA.
 
 Home Assistant needs a weather entity named `weather.quebec_forecast`. For a
@@ -143,8 +144,9 @@ Touch the four corners and put the raw values into `calibration:`:
 If the slider moves the wrong way, add `transform: { mirror_x: true }` to the
 same block. If dragging vertically changes the brightness, swap with
 `swap_xy: true`. Note that `rotation:` on the display and `transform:` on the
-touchscreen are separate settings and both have to describe the same physical
-orientation.
+touchscreen are separate settings, and **changing `rotation:` alone is enough
+here**: the calibration derives the axis swap and mirroring from where you put
+your four taps, so a new orientation never needs a `transform:` edit.
 
 ## Troubleshooting
 
