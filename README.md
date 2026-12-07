@@ -199,6 +199,20 @@ you want. If the link itself is missing:
 The clock itself now works without HA — remove the `sntp` block only if you want
 it to depend on HA entirely.
 
+## Build warnings
+
+The build should be silent. If `-Wformat-truncation` shows up again, it is the same
+class of thing each time: `snprintf` into a buffer the compiler cannot prove is big
+enough, because the value comes from an `int` or a `float` rather than a literal. The
+fix is never to silence the warning — bound the value. Four instances have been handled:
+
+| where | why it warned | fix |
+|---|---|---|
+| `"%d / 4"` into `char[12]` | an `int` may be 11 digits | a table of four fixed strings |
+| `"%d%%"` into `char[8]` | same, via a float cast | value clamped to 0..100, buffer 12 |
+| `"%02d"` into `char[4]` | `t.hour` is an `int` | buffers sized for the worst case |
+| `"%s"` / `"%.1f"` into `char[16]` | unbounded string / double | `%.8s`, and the temperature clamped |
+
 ## Notes and limits
 
 - **Two time sources.** HA is the primary so the panel follows the same clock

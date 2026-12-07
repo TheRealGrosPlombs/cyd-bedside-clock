@@ -510,9 +510,13 @@ display:
       // then restored from flash on every later boot.
       if (!id(g_cal_done)) {
         const int step = id(g_cal_step);
-        char num[12];
-        snprintf(num, sizeof(num), "%d / 4", step + 1);
-        it.print(W / 2, 40, id(f16), id(c_faint), TextAlign::TOP_CENTER, num, id(c_bg));
+        // A fixed table instead of snprintf: "%d / 4" made GCC 14 warn that an int
+        // could overflow a 12-byte buffer (-Wformat-truncation). It is right in
+        // principle even though step is always 0..3, and a table has no format at
+        // all. Clamped anyway in case of a nonsense value.
+        static const char *const step_label[] = {"1 / 4", "2 / 4", "3 / 4", "4 / 4"};
+        it.print(W / 2, 40, id(f16), id(c_faint), TextAlign::TOP_CENTER,
+                 step_label[step < 0 ? 0 : (step > 3 ? 3 : step)], id(c_bg));
         it.print(W / 2, 104, id(f20), id(c_text), TextAlign::TOP_CENTER, "TOUCH THE DOT", id(c_bg));
         it.print(W / 2, 208, id(f16), id(c_dim), TextAlign::TOP_CENTER,
                  "touchscreen calibration", id(c_bg));
@@ -556,8 +560,14 @@ display:
           it.print(210, tgl_y + 8, id(f16), id(c_dim), TextAlign::TOP_CENTER, "NIGHT", id(c_bg));
         }
 
-        char pct[8];
-        snprintf(pct, sizeof(pct), "%d%%", (int)(cur * 100.0f + 0.5f));
+        // Clamped before formatting, so the value is 0..100 and the buffer cannot
+        // truncate it - the compiler cannot prove that from a float cast, which is
+        // what makes the old "%d%%" into char[8] warn on new toolchains.
+        char pct[12];
+        int pct_val = (int)(cur * 100.0f + 0.5f);
+        if (pct_val < 0) pct_val = 0;
+        if (pct_val > 100) pct_val = 100;
+        snprintf(pct, sizeof(pct), "%d%%", pct_val);
         it.print(W / 2, 72, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
 
         // Thin bar, round knob at the value.
@@ -597,7 +607,10 @@ display:
           // prefix advance needs that offset added back. Drawing the colon
           // top-left at exactly its advance-box origin puts it precisely over
           // itself, making the erase pixel-exact for any font.
-          char buf[8], hh[4], mm[4];
+          // Buffers sized for the worst case the compiler has to assume for an int
+          // (%02d into char[4] is the same -Wformat-truncation trap as the old
+          // "%d / 4"), not for the values these actually hold.
+          char buf[32], hh[12], mm[12];
           snprintf(hh, sizeof(hh), "%02d", t.hour);
           snprintf(mm, sizeof(mm), "%02d", t.minute);
           snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
@@ -687,15 +700,22 @@ display:
 
         // Number first, then HA's raw string for the same attribute - whichever
         // import lands.
-        char tb[16];
+        char tb[20];
         bool have_temp = false;
         if (id(outside_temp).has_state()) {
           // one decimal: a bedside thermometer reading 3 when it is 2.9 is
-          // misleading, and badly so at -18
-          snprintf(tb, sizeof(tb), "%.1f\xc2\xb0" "C", id(outside_temp).state);
+          // misleading, and badly so at -18.
+          // Clamped too: %.1f of an unbounded double is the third shape of
+          // -Wformat-truncation, and a 3-digit temperature would not fit anyway.
+          float temp_clamped = id(outside_temp).state;
+          if (temp_clamped < -99.0f) temp_clamped = -99.0f;
+          if (temp_clamped > 199.0f) temp_clamped = 199.0f;
+          snprintf(tb, sizeof(tb), "%.1f\xc2\xb0" "C", temp_clamped);
           have_temp = true;
         } else if (!id(temp_text).state.empty()) {
-          snprintf(tb, sizeof(tb), "%s\xc2\xb0" "C", id(temp_text).state.c_str());
+          // %.8s bounds the field: HA could hand over anything, and an unbounded
+          // %s into a fixed buffer is the other shape -Wformat-truncation flags.
+          snprintf(tb, sizeof(tb), "%.8s\xc2\xb0" "C", id(temp_text).state.c_str());
           have_temp = true;
         }
 
