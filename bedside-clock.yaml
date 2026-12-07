@@ -158,6 +158,10 @@ light:
 color:
   - { id: c_bg,     hex: "0E1116" }   # near-black, faintly blue
   - { id: c_text,   hex: "E7EBF0" }   # off-white, never pure white
+  # The clock digits only. Separate from c_text so the time can be warmed up (amber
+  # reads far gentler at night) without touching the temperature or the editor.
+  # Keep it clearly lighter than c_bg, or the AA edges have nothing to blend against.
+  - { id: c_clock,  hex: "E7EBF0" }   # <- change this to recolour the time
   - { id: c_dim,    hex: "8A94A3" }   # secondary text, weather icon
   - { id: c_faint,  hex: "5A6472" }   # labels
   - { id: c_track,  hex: "1A222B" }   # empty part of the slider
@@ -622,7 +626,7 @@ display:
           const int x_left = 160 - (w_all + xo_all) / 2;   // what TOP_CENTER resolves to
           const int colon_x = x_left + w_hh + xo_hh;       // its advance-box origin
 
-          it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, buf, id(c_bg));
+          it.print(160, 30, id(f_time), id(c_clock), TextAlign::TOP_CENTER, buf, id(c_bg));
           if (!id(g_colon))
             it.print(colon_x, 30, id(f_time), id(c_bg), TextAlign::TOP_LEFT, ":", id(c_bg));
         } else {
