@@ -89,7 +89,8 @@ in small grey text under the weather row:
 | On screen | Meaning | Fix |
 |---|---|---|
 | `no HA link` | the API connection to HA is not up at all (the HA clock is also missing, so time is coming from NTP) | link the device to HA — see below |
-| `no weather data` | the link is up, but `weather.quebec_forecast` is not delivering the `temperature` attribute | use the template sensor below |
+| `entity not found` | the link is up but the state did not arrive either — wrong entity id | fix `weather_entity` |
+| a condition word, e.g. `partlycloudy` | link and entity are fine; only the `temperature` **attribute** is not being delivered | the panel already falls back to a second import of the same attribute as text; if that also misses, use the template sensor below |
 
 The ESPHome `homeassistant` sensor subscribes at `setup_priority::AFTER_CONNECTION`,
 so it cannot receive anything before the API link exists — this is the usual cause.

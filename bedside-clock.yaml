@@ -91,6 +91,15 @@ text_sensor:
     id: weather_condition
     entity_id: ${weather_entity}
     internal: true
+  # The same temperature attribute a second time, kept as the raw string HA
+  # sends. If the numeric import above misses it (an odd value, a unit suffix,
+  # an "unavailable" blip) this one often still arrives, and we print it
+  # straight through instead of parsing it.
+  - platform: homeassistant
+    id: temp_text
+    entity_id: ${weather_entity}
+    attribute: temperature
+    internal: true
 
 # --- SPI buses ---------------------------------------------------------------
 # The LCD and the touch controller are wired to different pins, so they need
@@ -407,20 +416,37 @@ display:
           cloud(cx, cy);   // cloudy, windy, and anything unrecognised
         }
 
-        char tb[12];
-        if (!id(outside_temp).has_state()) {
-          snprintf(tb, sizeof(tb), "--");
-          // Say which of the two failures it is, on the panel itself, so
-          // diagnosing this does not need the log viewer: no HA link at all,
-          // or a link that is not delivering the attribute.
-          it.print(W / 2, 212, id(f16), id(c_faint), TextAlign::TOP_CENTER,
-                   ha_link ? "no weather data" : "no HA link", id(c_bg));
-        } else {
-          // one decimal: a bedside thermometer reading 3 when it is 2.9 is worse
-          // than useless at -18
+        // Number first, then HA's raw string for the same attribute - whichever
+        // import lands.
+        char tb[16];
+        bool have_temp = false;
+        if (id(outside_temp).has_state()) {
+          // one decimal: a bedside thermometer reading 3 when it is 2.9 is
+          // misleading, and badly so at -18
           snprintf(tb, sizeof(tb), "%.1f\xc2\xb0" "C", id(outside_temp).state);
+          have_temp = true;
+        } else if (!id(temp_text).state.empty()) {
+          snprintf(tb, sizeof(tb), "%s\xc2\xb0" "C", id(temp_text).state.c_str());
+          have_temp = true;
         }
-        it.print(189, 176, id(f20), id(c_text), TextAlign::TOP_CENTER, tb, id(c_bg));
+
+        if (have_temp) {
+          it.print(189, 176, id(f20), id(c_text), TextAlign::TOP_CENTER, tb, id(c_bg));
+        } else {
+          it.print(189, 176, id(f20), id(c_dim), TextAlign::TOP_CENTER, "--", id(c_bg));
+          // Which failure is it? "no HA link" = no API at all. "entity not
+          // found" = the condition did not arrive either. Anything else is the
+          // condition that DID arrive: link and entity are fine, only the
+          // temperature attribute is missing, and what you see is that value.
+          const char *hint;
+          if (!ha_link)
+            hint = "no HA link";
+          else if (id(weather_condition).state.empty())
+            hint = "entity not found";
+          else
+            hint = id(weather_condition).state.c_str();
+          it.print(W / 2, 212, id(f16), id(c_faint), TextAlign::TOP_CENTER, hint, id(c_bg));
+        }
       }
 
 # --- once a second ------------------------------------------------------------
