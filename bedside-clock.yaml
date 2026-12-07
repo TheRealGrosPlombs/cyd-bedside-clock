@@ -1,0 +1,431 @@
+# ---------------------------------------------------------------------------
+# Bedside clock for the ESP32-2432S028R ("Cheap Yellow Display", CYD)
+#
+#   * big digital clock, whole screen, time from Home Assistant
+#   * the colon blinks once a second, so you can see the clock is running
+#     without reading a seconds number
+#   * backlight drops to the night level between 22:00 and 09:00 and returns
+#     to the day level at 09:00
+#   * day and night levels are remembered separately across reboots
+#   * touch anywhere -> a big slider appears; drag to set the level for the
+#     current mode (day or night), which is saved when you let go
+#   * a floor keeps the panel readable no matter how far left you drag
+#   * outside temperature and a weather icon from weather.quebec_forecast
+#
+# Board: ESP32-2432S028R. Display ST7789/ILI9341 on SPI, XPT2046 touch on its
+# own SPI bus, backlight on GPIO21 (PWM). See README for calibration.
+# ---------------------------------------------------------------------------
+
+substitutions:
+  device_name: cyd-bedside-clock
+  friendly_name: Bedside Clock
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  # We do not know whether it is day or night until HA has sent the time, so
+  # boot at the dimmer of the two levels. Never a bright flash in the face at
+  # 3 a.m.; the first tick after the time arrives picks the right level.
+  on_boot:
+    priority: 600
+    then:
+      - lambda: |-
+          float b = id(g_day_bright) < id(g_night_bright) ? id(g_day_bright) : id(g_night_bright);
+          auto call = id(backlight).make_call();
+          call.set_brightness(b);
+          call.perform();
+
+esp32:
+  board: esp32dev
+  variant: esp32
+  framework:
+    type: esp-idf
+
+logger:
+  level: INFO
+
+api:
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name} fallback"
+
+captive_portal:
+
+# Time comes from Home Assistant, so the clock keeps the same timezone and DST
+# rules as everything else in the house. If HA is unreachable the panel shows
+# "syncing time" rather than a wrong one.
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# --- data from Home Assistant ------------------------------------------------
+sensor:
+  # A weather entity keeps the current temperature in an *attribute*, not in
+  # its state, so it has to be imported explicitly.
+  - platform: homeassistant
+    id: outside_temp
+    entity_id: weather.quebec_forecast
+    attribute: temperature
+    internal: true
+
+text_sensor:
+  # The state of a weather entity is its condition: sunny, cloudy, rainy, ...
+  - platform: homeassistant
+    id: weather_condition
+    entity_id: weather.quebec_forecast
+    internal: true
+
+# --- SPI buses ---------------------------------------------------------------
+# The LCD and the touch controller are wired to different pins, so they need
+# two separate buses.
+spi:
+  - id: tft_spi
+    clk_pin: GPIO14
+    mosi_pin: GPIO13
+    miso_pin: GPIO12
+  - id: touch_spi
+    clk_pin: GPIO25
+    mosi_pin: GPIO32
+    miso_pin: GPIO39
+
+# --- backlight ---------------------------------------------------------------
+# GPIO21 is a plain LED driver, not an addressable light. ledc gives us PWM.
+# 19.5 kHz is above what anyone can hear; lower frequencies produce a whine at
+# low brightness in a quiet bedroom.
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO21
+    frequency: 19531Hz
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: "Backlight"
+    output: backlight_pwm
+    # gamma_correct 1.0 keeps brightness as a straight fraction of PWM duty, so
+    # "20 %" really is 20 % on the wire and the floor below means something.
+    gamma_correct: 1.0
+    default_transition_length: 0s
+    # Restores the last level at boot; on_boot then lowers it to the dimmer of
+    # the two stored levels until HA tells us the time.
+    restore_mode: RESTORE_DEFAULT_ON
+
+# --- palette -----------------------------------------------------------------
+# Named colours, referenced as id(c_bg) etc. Kept deliberately low-contrast:
+# this thing sits a metre from a pillow and pure white at night is unpleasant.
+color:
+  - { id: c_bg,     hex: "0E1116" }   # near-black, faintly blue
+  - { id: c_text,   hex: "E7EBF0" }   # off-white, never pure white
+  - { id: c_dim,    hex: "8A94A3" }   # secondary text, weather icon
+  - { id: c_faint,  hex: "5A6472" }   # labels
+  - { id: c_track,  hex: "1A222B" }   # empty part of the slider
+  - { id: c_accent, hex: "6FBFA8" }   # slider fill
+
+# --- weather icons -----------------------------------------------------------
+# The icons are drawn from circles and lines in the display lambda rather than
+# loaded as image files: this ESPHome version's image component has no `mdi:`
+# source (only a stale comment mentions it), and drawing them keeps the build
+# completely free of compile-time downloads. See draw_weather() below.
+
+# --- fonts -------------------------------------------------------------------
+# bpp: 4 — 4-bit alpha, i.e. real antialiasing. With the default bpp: 1 every
+# edge pixel is either full colour or empty and the big digits look stepped.
+# The AA blend is done against the panel colour passed to each print() call;
+# left to the default it would blend toward black and leave a dark fringe.
+font:
+  - file: "gfonts://Arimo"
+    id: f_time
+    size: 100
+    bpp: 4
+    glyphs: "0123456789: "   # space matters: it stands in for the colon when blinking
+  - file: "gfonts://Arimo"
+    id: f20
+    size: 20
+    bpp: 4
+    glyphs: "0123456789 .,:°%+-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+  - file: "gfonts://Arimo"
+    id: f16
+    size: 16
+    bpp: 4
+    glyphs: "0123456789 .,:°%+-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+# --- state -------------------------------------------------------------------
+globals:
+  # Brightness of each mode, 0..1. restore_value persists them to flash, which
+  # is why the slider only writes on release and not on every drag event -
+  # constant flash writes would wear the chip out.
+  - id: g_day_bright
+    type: float
+    restore_value: true
+    initial_value: "0.90"
+  - id: g_night_bright
+    type: float
+    restore_value: true
+    initial_value: "0.18"
+  # Which level we are in right now. Recomputed from HA's clock every second.
+  - id: g_night
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # Blink phase of the colon.
+  - id: g_colon
+    type: bool
+    restore_value: false
+    initial_value: "true"
+  # The slider stays up until this millis() deadline.
+  - id: g_slider_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Live brightness while dragging; committed to the mode on release.
+  - id: g_drag_bright
+    type: float
+    restore_value: false
+    initial_value: "0.5"
+
+# --- touch -------------------------------------------------------------------
+# Resistive panel. The calibration numbers below are the usual starting values
+# for a CYD; every board differs a little, so see README "Touch calibration" if
+# taps land in the wrong place (or mirrored left-to-right).
+touchscreen:
+  - platform: xpt2046
+    id: touch_panel
+    display: tft
+    spi_id: touch_spi
+    cs_pin: GPIO33
+    interrupt_pin: GPIO36
+    update_interval: 50ms
+    threshold: 400
+    calibration:
+      x_min: 280
+      x_max: 3860
+      y_min: 340
+      y_max: 3860
+
+    # Touch anywhere: bring the slider up and start following the finger.
+    on_touch:
+      - lambda: |-
+          float frac = (touch.x - 24.0f) / 272.0f;   // 24..296 px = the track
+          if (frac < 0.0f) frac = 0.0f;
+          if (frac > 1.0f) frac = 1.0f;
+          const float min_b = 0.15f;                 // the readability floor
+          float b = min_b + frac * (1.0f - min_b);
+          id(g_drag_bright) = b;
+          id(g_slider_until) = millis() + 6000;
+          // set_save(false)/set_publish(false): a drag fires dozens of times a
+          // second, and without this each event would write the light's restore
+          // state to flash and push a state update to Home Assistant.
+          auto call = id(backlight).make_call();
+          call.set_brightness(b);
+          call.set_save(false);
+          call.set_publish(false);
+          call.perform();
+
+    # Drag: state 1 is a fresh touch, 2 means the finger moved, 0 and 4+ are
+    # the touch ending. Only 1 and 2 carry a usable position.
+    on_update:
+      - lambda: |-
+          for (auto tp : touches) {
+            if (tp.state > 2) continue;
+            float frac = (tp.x - 24.0f) / 272.0f;
+            if (frac < 0.0f) frac = 0.0f;
+            if (frac > 1.0f) frac = 1.0f;
+            const float min_b = 0.15f;
+            float b = min_b + frac * (1.0f - min_b);
+            id(g_drag_bright) = b;
+            id(g_slider_until) = millis() + 6000;
+            auto call = id(backlight).make_call();
+            call.set_brightness(b);
+            call.set_save(false);
+            call.set_publish(false);
+            call.perform();
+          }
+
+    # Letting go is the only moment anything is persisted - one flash write per
+    # adjustment, into the global that belongs to the mode we are in.
+    on_release:
+      - lambda: |-
+          if (id(g_night))
+            id(g_night_bright) = id(g_drag_bright);
+          else
+            id(g_day_bright) = id(g_drag_bright);
+          // publish once so HA shows the new level too
+          auto call = id(backlight).make_call();
+          call.set_brightness(id(g_drag_bright));
+          call.set_save(false);
+          call.perform();
+          id(g_slider_until) = millis() + 1500;   // let the new level be seen
+
+# --- display -----------------------------------------------------------------
+display:
+  - platform: mipi_spi
+    id: tft
+    model: ILI9341
+    spi_id: tft_spi
+    cs_pin: GPIO15
+    dc_pin: GPIO2
+    rotation: 270            # landscape, USB socket on the left
+    color_depth: 16
+    update_interval: 60s     # the 1 s interval below does the real updating
+    lambda: |-
+      const int W = it.get_width();
+      it.fill(id(c_bg));
+
+      const bool slider_up = (int32_t)(id(g_slider_until) - millis()) > 0;
+      const float min_b = 0.15f;
+
+      if (slider_up) {
+        // ---------------- brightness slider ----------------
+        float cur = id(backlight).current_values.get_brightness();
+        if (cur < min_b) cur = min_b;
+
+        it.print(W / 2, 26, id(f16), id(c_faint), TextAlign::TOP_CENTER, "BACKLIGHT", id(c_bg));
+
+        const int x0 = 24, x1 = W - 24, y0 = 92, h = 56;
+        it.filled_rectangle(x0, y0, x1 - x0, h, id(c_track));
+        int fill = (int)((x1 - x0) * (cur - min_b) / (1.0f - min_b));
+        if (fill < 6) fill = 6;
+        it.filled_rectangle(x0, y0, fill, h, id(c_accent));
+
+        char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", (int)(cur * 100.0f + 0.5f));
+        it.print(W / 2, y0 + 15, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
+
+        it.print(W / 2, y0 + h + 16, id(f16), id(c_dim), TextAlign::TOP_CENTER,
+                 id(g_night) ? "night level" : "day level", id(c_bg));
+
+      } else {
+        // ---------------- the clock ----------------
+        auto t = id(ha_time).now();
+        if (t.is_valid()) {
+          // One string, centred. Arimo's space and colon have the same 28 px
+          // advance at this size, so swapping the colon for a space to blink it
+          // leaves the digits exactly where they were - no sideways twitch.
+          char buf[8];
+          snprintf(buf, sizeof(buf), "%02d%c%02d", t.hour, id(g_colon) ? ':' : ' ', t.minute);
+          it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, buf, id(c_bg));
+        } else {
+          it.print(W / 2, 60, id(f20), id(c_faint), TextAlign::TOP_CENTER, "syncing time", id(c_bg));
+        }
+
+        // ---------------- weather ----------------
+        // Shapes drawn from primitives. ix/iy is the top-left of a 40x40 box;
+        // everything below is placed relative to it so moving the weather row
+        // means changing two numbers.
+        std::string c = id(weather_condition).state;
+        const Color col = id(c_dim);
+        const int ix = 112, iy = 166;   // group centred on x=160 with the temp at 189
+        const int cx = ix + 20, cy = iy + 18;
+
+        // static tables: no <cmath> needed inside a lambda for 8 compass rays
+        static const int dx[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+        static const int dy[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+
+        auto sun = [&](int sx, int sy, int r) {
+          it.filled_circle(sx, sy, r, col);
+          for (int i = 0; i < 8; i++)
+            it.line(sx + dx[i] * (r + 3), sy + dy[i] * (r + 3),
+                    sx + dx[i] * (r + 6), sy + dy[i] * (r + 6), col);
+        };
+
+        auto cloud = [&](int qx, int qy) {
+          // qx,qy = centre of the flat base
+          it.filled_rectangle(qx - 14, qy - 2, 29, 8, col);
+          it.filled_circle(qx - 8, qy - 2, 6, col);
+          it.filled_circle(qx + 1, qy - 5, 8, col);
+          it.filled_circle(qx + 9, qy - 1, 5, col);
+        };
+
+        if (c == "sunny") {
+          sun(cx, cy, 8);
+        } else if (c == "clear-night") {
+          it.filled_circle(cx, cy, 11, col);
+          it.filled_circle(cx + 7, cy - 5, 10, id(c_bg));   // carve the crescent
+        } else if (c == "partlycloudy") {
+          sun(cx - 7, cy - 6, 6);
+          cloud(cx + 4, cy + 9);
+        } else if (c == "rainy" || c == "hail") {
+          cloud(cx, cy - 2);
+          for (int i = -1; i <= 1; i++)
+            it.line(cx + i * 9, cy + 7, cx + i * 9 - 2, cy + 14, col);
+        } else if (c == "pouring") {
+          cloud(cx, cy - 4);
+          for (int i = -1; i <= 1; i++) {
+            it.line(cx + i * 9 - 2, cy + 5, cx + i * 9 - 5, cy + 14, col);
+            it.line(cx + i * 9 + 3, cy + 5, cx + i * 9,     cy + 14, col);
+          }
+        } else if (c == "lightning" || c == "lightning-rainy") {
+          cloud(cx, cy - 4);
+          it.line(cx + 3, cy + 4, cx - 1, cy + 10, col);
+          it.line(cx - 1, cy + 10, cx + 2, cy + 10, col);
+          it.line(cx + 2, cy + 10, cx - 3, cy + 17, col);
+        } else if (c == "snowy" || c == "snowy-rainy") {
+          cloud(cx, cy - 4);
+          for (int i = -1; i <= 1; i++) {
+            int sx = cx + i * 9, sy = cy + 11;
+            it.line(sx - 3, sy, sx + 3, sy, col);
+            it.line(sx, sy - 3, sx, sy + 3, col);
+          }
+        } else if (c == "fog") {
+          for (int i = 0; i < 4; i++)
+            it.filled_rectangle(ix + 5, iy + 10 + i * 6, 30 - (i % 2) * 9, 2, col);
+        } else if (c == "exceptional") {
+          cloud(cx, cy - 4);
+          it.filled_rectangle(cx - 1, cy + 3, 3, 8, col);
+          it.filled_circle(cx, cy + 15, 2, col);
+        } else {
+          cloud(cx, cy);   // cloudy, windy, and anything unrecognised
+        }
+
+        char tb[12];
+        if (!id(outside_temp).has_state())
+          snprintf(tb, sizeof(tb), "--");
+        else
+          snprintf(tb, sizeof(tb), "%.0f\xc2\xb0" "C", id(outside_temp).state);
+        it.print(189, 176, id(f20), id(c_text), TextAlign::TOP_CENTER, tb, id(c_bg));
+      }
+
+# --- once a second ------------------------------------------------------------
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          id(g_colon) = !id(g_colon);   // the blink
+
+          auto t = id(ha_time).now();
+          if (!t.is_valid()) return;
+
+          // 22:00 -> 09:00 is night. Checked every second rather than with
+          // on_time triggers, so a reboot or a late time sync still lands in
+          // the right mode.
+          bool night = (t.hour >= 22 || t.hour < 9);
+          if (night != id(g_night)) {
+            id(g_night) = night;
+            float b = night ? id(g_night_bright) : id(g_day_bright);
+            if (b < 0.15f) b = 0.15f;
+            auto call = id(backlight).make_call();
+            call.set_brightness(b);
+            call.set_save(false);   // the per-mode globals are the real store
+            call.perform();
+          }
+      - component.update: tft
+
+  # While the slider is up the panel redraws 10x a second so the bar follows
+  # the finger. The redraw is a blocking full-frame write, so it must happen
+  # here in an interval and never inside a touch handler (which would starve
+  # the touch loop and could re-enter the SPI write).
+  - interval: 100ms
+    then:
+      - if:
+          condition:
+            lambda: return (int32_t)(id(g_slider_until) - millis()) > 0;
+          then:
+            - component.update: tft
+
