@@ -73,6 +73,15 @@ different face) (the `file:` path is relative to the YAML). It is **not**
 in this repo and is git-ignored on purpose: DIN 1451 is a licensed typeface, so it
 shouldn't be republished from here.
 
+The three clock settings live at the top of the YAML, so nothing has to be hunted for
+in the middle of the display lambda:
+
+```yaml
+clock_font: "fonts/clock-font.ttf"   # swap the file, keep the name
+clock_color: "E7EBF0"               # hex RRGGBB
+clock_size: "100"                   # px
+```
+
 Switch back or to another face with one substitution:
 
 ```yaml

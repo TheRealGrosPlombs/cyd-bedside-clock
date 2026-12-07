@@ -28,6 +28,14 @@ substitutions:
   # The .ttf is not committed here (see .gitignore); to go back to the bundled
   # Google font set clock_font to gfonts://Arimo.
   clock_font: "fonts/clock-font.ttf"
+
+  # --- the clock itself: the two things worth tuning -------------------------
+  # hex RRGGBB. Warm tones (FFD9A0, FFB86B) are gentler at night than off-white.
+  # Keep it clearly lighter than the background or the AA edges go speckled.
+  clock_color: "E7EBF0"
+  # px. Raising this makes the digits wider, so the time may stop fitting
+  # between the margins - the string is centred, so it spills both sides evenly.
+  clock_size: "100"
   # Labels, percentage, temperature and the calibration screen stay on Arimo:
   # DIN 1451 is a signage face and may not carry °, % or lowercase, and a glyph
   # missing from the file draws as a filled box.
@@ -161,7 +169,7 @@ color:
   # The clock digits only. Separate from c_text so the time can be warmed up (amber
   # reads far gentler at night) without touching the temperature or the editor.
   # Keep it clearly lighter than c_bg, or the AA edges have nothing to blend against.
-  - { id: c_clock,  hex: "E7EBF0" }   # <- change this to recolour the time
+  - { id: c_clock,  hex: "${clock_color}" }   # set by clock_color at the top
   - { id: c_dim,    hex: "8A94A3" }   # secondary text, weather icon
   - { id: c_faint,  hex: "5A6472" }   # labels
   - { id: c_track,  hex: "1A222B" }   # empty part of the slider
@@ -181,7 +189,7 @@ color:
 font:
   - file: ${clock_font}
     id: f_time
-    size: 100
+    size: ${clock_size}   # set by clock_size at the top
     bpp: 4
     glyphs: "0123456789:"   # no space needed: the colon is painted out, not swapped
   - file: ${label_font}
