@@ -67,8 +67,9 @@ bool night = (t.hour >= 22 || t.hour < 9);
 
 ## Fonts
 
-The clock digits come from `fonts/DIN1451-36breit.ttf` — put that file in
-`/config/esphome/fonts/` (the `file:` path is relative to the YAML). It is **not**
+The clock digits come from `fonts/clock-font.ttf` — put that file in
+`/config/esphome/fonts/` (keep the filename and just swap the file to audition a
+different face) (the `file:` path is relative to the YAML). It is **not**
 in this repo and is git-ignored on purpose: DIN 1451 is a licensed typeface, so it
 shouldn't be republished from here.
 
@@ -89,10 +90,12 @@ Two things to check the first time you flash a new face:
 
 - **Height and position.** `size: 100` with the text drawn at `y = 30` was tuned for
   Arimo. If DIN looks small or sits low, change the `size:` first, and `y` if needed.
-- **The blinking colon** is font-independent: the colon always stays in the string
-  and the "off" phase paints it out in the panel colour. (An earlier version swapped
-  it for a space, which only holds still when `space` and `:` share an advance —
-  Arimo does, DIN 1451 does not, and the time jumped sideways once a second.)
+- **The blinking colon** is the anchor of the layout: it is drawn dead on the
+  screen's centre line and the digits are placed around it, with the gap measured
+  from the font's own colon advance. Blinking just skips that draw, so nothing can
+  shift and nothing needs erasing. Two earlier versions failed on fonts with uneven
+  digit widths — swapping the colon for a space moved the time, and painting the
+  colon out at the centre missed it entirely.
 
 ## Touch calibration
 

@@ -22,11 +22,12 @@ substitutions:
   # Change these two if your setup differs.
   weather_entity: weather.quebec_forecast
   timezone: America/Toronto
-  # Fonts. The clock digits use the file in fonts/ (relative to this YAML, i.e.
-  # /config/esphome/fonts/). Because a licensed typeface is not committed here,
-  # the .ttf has to be in place before building - see .gitignore.
-  # To go back to the bundled Google font, set clock_font to gfonts://Arimo.
-  clock_font: "fonts/DIN1451-36breit.ttf"
+  # Fonts. The clock digits use fonts/clock-font.ttf (relative to this YAML, i.e.
+  # /config/esphome/fonts/clock-font.ttf). Keep that filename and just swap the
+  # file to audition a different face - no YAML edit, no rebuild of the name.
+  # The .ttf is not committed here (see .gitignore); to go back to the bundled
+  # Google font set clock_font to gfonts://Arimo.
+  clock_font: "fonts/clock-font.ttf"
   # Labels, percentage, temperature and the calibration screen stay on Arimo:
   # DIN 1451 is a signage face and may not carry °, % or lowercase, and a glyph
   # missing from the file draws as a filled box.
@@ -582,22 +583,30 @@ display:
         if (!t.is_valid())
           t = id(sntp_time).now();
         if (t.is_valid()) {
-          // The colon always stays in the string; blinking paints it out in the
-          // panel colour instead of swapping it for a space.
+          // The colon is the anchor, dead on the screen's centre line, and the
+          // two digit pairs are placed around it. That is the one layout where
+          // nothing depends on how wide the font makes a space, a colon or an
+          // individual digit - and where blinking is free, because the colon is
+          // simply not drawn rather than drawn over.
           //
-          // The space swap was a trap: it only keeps the layout still when the
-          // font gives space and colon the same advance. Arimo does (28 px each),
-          // DIN 1451 does not, and the whole time jumped sideways every second.
-          // Painting out cannot depend on the font, because in a centred HH:MM
-          // the two digit pairs are equal width, so the colon's advance box sits
-          // exactly at the centre - the same place a lone ":" centred at 160
-          // lands. Measured 0.000 px apart in a font whose space is 25 px and
-          // colon 28 px.
-          char buf[8];
-          snprintf(buf, sizeof(buf), "%02d:%02d", t.hour, t.minute);
-          it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, buf, id(c_bg));
-          if (!id(g_colon))
-            it.print(160, 30, id(f_time), id(c_bg), TextAlign::TOP_CENTER, ":", id(c_bg));
+          // Two earlier versions failed here for the same reason: the first
+          // swapped the colon for a space (moves, unless space and colon share an
+          // advance), the second painted it out at x=160 (misses, because in a
+          // centred HH:MM the colon is only at the centre if all four digits are
+          // the same width - DIN 1451's are not).
+          //
+          // The gap is the colon's own advance, measured from the font, plus 2 px
+          // of air, so the spacing is right for whatever face is dropped in.
+          int wc = 0, xoc = 0, basc = 0, hc = 0;
+          id(f_time)->measure(":", &wc, &xoc, &basc, &hc);
+          const int gap = wc / 2 + 2;
+          char hh[4], mm[4];
+          snprintf(hh, sizeof(hh), "%02d", t.hour);
+          snprintf(mm, sizeof(mm), "%02d", t.minute);
+          it.print(160 - gap, 30, id(f_time), id(c_text), TextAlign::TOP_RIGHT, hh, id(c_bg));
+          it.print(160 + gap, 30, id(f_time), id(c_text), TextAlign::TOP_LEFT, mm, id(c_bg));
+          if (id(g_colon))
+            it.print(160, 30, id(f_time), id(c_text), TextAlign::TOP_CENTER, ":", id(c_bg));
         } else {
           it.print(W / 2, 60, id(f20), id(c_faint), TextAlign::TOP_CENTER, "syncing time", id(c_bg));
         }
