@@ -65,6 +65,35 @@ The night window is one line in the `interval:` lambda:
 bool night = (t.hour >= 22 || t.hour < 9);
 ```
 
+## Fonts
+
+The clock digits come from `fonts/DIN1451-36breit.ttf` — put that file in
+`/config/esphome/fonts/` (the `file:` path is relative to the YAML). It is **not**
+in this repo and is git-ignored on purpose: DIN 1451 is a licensed typeface, so it
+shouldn't be republished from here.
+
+Switch back or to another face with one substitution:
+
+```yaml
+clock_font: gfonts://Arimo          # bundled, no file needed
+clock_font: fonts/MyFont-Regular.ttf
+```
+
+Labels, the percentage, the temperature and the calibration screen stay on
+`label_font` (Arimo by default). That is deliberate: DIN 1451 is a signage face and
+may not contain `°`, `%` or lowercase, and **a glyph missing from the file draws as a
+filled box**. If you want the labels in DIN too, point `label_font` at the same file
+and watch the build log for `Glyph ... not found in font`.
+
+Two things to check the first time you flash a new face:
+
+- **Height and position.** `size: 100` with the text drawn at `y = 30` was tuned for
+  Arimo. If DIN looks small or sits low, change the `size:` first, and `y` if needed.
+- **The blinking colon.** It works by swapping the colon for a space, which only
+  keeps the layout still if the font gives `space` and `:` the same advance (Arimo
+  does, both 28 px at size 100). If the time twitches sideways once a second, that is
+  this assumption breaking on the new font.
+
 ## Touch calibration
 
 Every one of these panels is a little different. If taps land in the wrong

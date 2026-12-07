@@ -22,6 +22,15 @@ substitutions:
   # Change these two if your setup differs.
   weather_entity: weather.quebec_forecast
   timezone: America/Toronto
+  # Fonts. The clock digits use the file in fonts/ (relative to this YAML, i.e.
+  # /config/esphome/fonts/). Because a licensed typeface is not committed here,
+  # the .ttf has to be in place before building - see .gitignore.
+  # To go back to the bundled Google font, set clock_font to gfonts://Arimo.
+  clock_font: "fonts/DIN1451-36breit.ttf"
+  # Labels, percentage, temperature and the calibration screen stay on Arimo:
+  # DIN 1451 is a signage face and may not carry °, % or lowercase, and a glyph
+  # missing from the file draws as a filled box.
+  label_font: "gfonts://Arimo"
 
 esphome:
   name: ${device_name}
@@ -165,17 +174,17 @@ color:
 # The AA blend is done against the panel colour passed to each print() call;
 # left to the default it would blend toward black and leave a dark fringe.
 font:
-  - file: "gfonts://Arimo"
+  - file: ${clock_font}
     id: f_time
     size: 100
     bpp: 4
     glyphs: "0123456789: "   # space matters: it stands in for the colon when blinking
-  - file: "gfonts://Arimo"
+  - file: ${label_font}
     id: f20
     size: 20
     bpp: 4
     glyphs: "0123456789 .,:°%+-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-  - file: "gfonts://Arimo"
+  - file: ${label_font}
     id: f16
     size: 16
     bpp: 4

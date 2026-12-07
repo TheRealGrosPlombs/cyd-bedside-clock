@@ -4,3 +4,7 @@ secrets.yaml
 *.log
 .DS_Store
 __pycache__/
+
+# licensed third-party fonts are not published here
+fonts/*.ttf
+fonts/*.otf
