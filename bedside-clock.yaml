@@ -33,7 +33,12 @@ esphome:
     priority: 600
     then:
       - lambda: |-
-          float b = id(g_day_bright) < id(g_night_bright) ? id(g_day_bright) : id(g_night_bright);
+          float b;
+          if (!id(g_cal_done)) {
+            b = 1.0f;   // the calibration screen has to be readable
+          } else {
+            b = id(g_day_bright) < id(g_night_bright) ? id(g_day_bright) : id(g_night_bright);
+          }
           auto call = id(backlight).make_call();
           call.set_brightness(b);
           call.perform();
@@ -217,6 +222,37 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # --- touch calibration -----------------------------------------------------
+  # Four raw corner points are collected once, turned into a raw->screen mapping,
+  # and the mapping is what gets restored from flash on every later boot. The raw
+  # points themselves are not needed afterwards, so they are RAM only.
+  - id: g_cal_done
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: g_cal_step
+    type: int
+    restore_value: false
+    initial_value: "0"
+  # true when the raw y axis runs across the screen instead of x
+  - id: g_cal_swap
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  # raw values at the screen edges (min = left/top, max = right/bottom)
+  - { id: g_cal_hmin, type: int, restore_value: true, initial_value: "0" }
+  - { id: g_cal_hmax, type: int, restore_value: true, initial_value: "4095" }
+  - { id: g_cal_vmin, type: int, restore_value: true, initial_value: "0" }
+  - { id: g_cal_vmax, type: int, restore_value: true, initial_value: "4095" }
+  # the four collected points: 0=top-left 1=top-right 2=bottom-left 3=bottom-right
+  - { id: g_r0x, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r0y, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r1x, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r1y, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r2x, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r2y, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r3x, type: int, restore_value: false, initial_value: "0" }
+  - { id: g_r3y, type: int, restore_value: false, initial_value: "0" }
 
 # --- touch -------------------------------------------------------------------
 # Resistive panel. The calibration numbers below are the usual starting values
@@ -231,19 +267,98 @@ touchscreen:
     interrupt_pin: GPIO36
     update_interval: 50ms
     threshold: 400
+    # Deliberately the full raw range: this mapping is never used. Every handler
+    # below reads x_raw/y_raw and maps them with the calibration stored in flash,
+    # which is what lets the calibration happen at runtime instead of in YAML.
     calibration:
-      x_min: 280
-      x_max: 3860
-      y_min: 340
-      y_max: 3860
+      x_min: 0
+      x_max: 4095
+      y_min: 0
+      y_max: 4095
 
     # Touch anywhere: bring the slider up and start following the finger.
     on_touch:
       - lambda: |-
-          float frac = (touch.x - 24.0f) / 272.0f;   // 24..296 px = the track
+          // ---------- one-time calibration: collect four raw corner points ----------
+          if (!id(g_cal_done)) {
+            const int rx = touch.x_raw, ry = touch.y_raw;
+            const int step = id(g_cal_step);
+            if (step == 0) { id(g_r0x) = rx; id(g_r0y) = ry; }
+            else if (step == 1) { id(g_r1x) = rx; id(g_r1y) = ry; }
+            else if (step == 2) { id(g_r2x) = rx; id(g_r2y) = ry; }
+            else { id(g_r3x) = rx; id(g_r3y) = ry; }
+
+            if (step < 3) {
+              id(g_cal_step) = step + 1;
+              return;
+            }
+
+            // Fourth point in. Which raw axis runs across the screen? Whichever
+            // moved more between the two top corners. That is what replaces the
+            // `transform: swap_xy/mirror_x` guesswork - whatever rotation the
+            // panel is mounted at, this works it out from the taps themselves.
+            const int dx = id(g_r1x) - id(g_r0x);
+            const int dy = id(g_r1y) - id(g_r0y);
+            const bool swapped = (dy < 0 ? -dy : dy) > (dx < 0 ? -dx : dx);
+
+            // Two measurements per edge, averaged, so one sloppy tap cannot
+            // skew an axis.
+            int h0, h1, v0, v1;
+            if (swapped) {
+              h0 = (id(g_r0y) + id(g_r2y)) / 2;   // left edge, from top and bottom
+              h1 = (id(g_r1y) + id(g_r3y)) / 2;   // right edge
+              v0 = (id(g_r0x) + id(g_r1x)) / 2;   // top edge, from left and right
+              v1 = (id(g_r2x) + id(g_r3x)) / 2;   // bottom edge
+            } else {
+              h0 = (id(g_r0x) + id(g_r2x)) / 2;
+              h1 = (id(g_r1x) + id(g_r3x)) / 2;
+              v0 = (id(g_r0y) + id(g_r1y)) / 2;
+              v1 = (id(g_r2y) + id(g_r3y)) / 2;
+            }
+            const int dh = h1 > h0 ? h1 - h0 : h0 - h1;
+            const int dv = v1 > v0 ? v1 - v0 : v0 - v1;
+            if (dh < 200 || dv < 200) {
+              // Two taps landed in nearly the same place - start again rather
+              // than store a mapping that would be impossible to touch.
+              id(g_cal_step) = 0;
+              return;
+            }
+
+            id(g_cal_swap) = swapped;
+            id(g_cal_hmin) = h0;
+            id(g_cal_hmax) = h1;
+            id(g_cal_vmin) = v0;
+            id(g_cal_vmax) = v1;
+            id(g_cal_done) = true;
+            id(g_cal_step) = 0;
+            id(g_mode_applied) = false;
+
+            // Drop off full brightness now. Until the clock says what time it is,
+            // the dimmer of the two levels is the safe answer.
+            float b = id(g_day_bright) < id(g_night_bright) ? id(g_day_bright) : id(g_night_bright);
+            auto call = id(backlight).make_call();
+            call.set_brightness(b);
+            call.set_save(false);
+            call.perform();
+            return;
+          }
+
+          // ---------- normal operation: map this tap, then start the slider ----------
+          // Only x matters for the slider, but the same mapping gives y should
+          // anything ever need it: (raw_v - vmin) * (H-1) / (vmax - vmin).
+          // The dots sit 26 px inside the corners, so interpolate between their
+          // actual positions (26 .. W-27) rather than pretending they are edges.
+          const int W = id(tft).get_width();
+          const int raw_h = id(g_cal_swap) ? touch.y_raw : touch.x_raw;
+          float tx = 26.0f + (raw_h - id(g_cal_hmin)) * (float)(W - 53) /
+                                 (id(g_cal_hmax) - id(g_cal_hmin));
+          if (tx < 0.0f) tx = 0.0f;
+          if (tx > W - 1) tx = W - 1;
+
+          float frac = (tx - 24.0f) / 272.0f;   // 24..296 px = the track
           if (frac < 0.0f) frac = 0.0f;
           if (frac > 1.0f) frac = 1.0f;
-          const float min_b = 0.15f;                 // the readability floor
+          const float min_b = 0.15f;           // the readability floor
           float b = min_b + frac * (1.0f - min_b);
           id(g_drag_bright) = b;
           id(g_slider_until) = millis() + 5000;
@@ -260,9 +375,15 @@ touchscreen:
     # the touch ending. Only 1 and 2 carry a usable position.
     on_update:
       - lambda: |-
+          if (!id(g_cal_done)) return;   // calibration uses single taps only
+          const int dh_all = id(g_cal_hmax) - id(g_cal_hmin);
           for (auto tp : touches) {
             if (tp.state > 2) continue;
-            float frac = (tp.x - 24.0f) / 272.0f;
+            const int raw_h = id(g_cal_swap) ? tp.y_raw : tp.x_raw;
+            float tx = 26.0f + (raw_h - id(g_cal_hmin)) * 267.0f / (float)dh_all;
+            if (tx < 0.0f) tx = 0.0f;
+            if (tx > 319.0f) tx = 319.0f;
+            float frac = (tx - 24.0f) / 272.0f;
             if (frac < 0.0f) frac = 0.0f;
             if (frac > 1.0f) frac = 1.0f;
             const float min_b = 0.15f;
@@ -280,6 +401,7 @@ touchscreen:
     # adjustment, into the global that belongs to the mode we are in.
     on_release:
       - lambda: |-
+          if (!id(g_cal_done)) return;   // the fourth tap finishes calibration
           if (id(g_night))
             id(g_night_bright) = id(g_drag_bright);
           else
@@ -304,7 +426,32 @@ display:
     update_interval: 60s     # the 1 s interval below does the real updating
     lambda: |-
       const int W = it.get_width();
+      const int H = it.get_height();
       it.fill(id(c_bg));
+
+      // ---------------- first run: touch calibration ----------------
+      // Runs once ever: the four taps produce the raw->screen mapping that is
+      // then restored from flash on every later boot.
+      if (!id(g_cal_done)) {
+        const int step = id(g_cal_step);
+        char num[12];
+        snprintf(num, sizeof(num), "%d / 4", step + 1);
+        it.print(W / 2, 40, id(f16), id(c_faint), TextAlign::TOP_CENTER, num, id(c_bg));
+        it.print(W / 2, 104, id(f20), id(c_text), TextAlign::TOP_CENTER, "TOUCH THE DOT", id(c_bg));
+        it.print(W / 2, 208, id(f16), id(c_dim), TextAlign::TOP_CENTER,
+                 "touchscreen calibration", id(c_bg));
+
+        // Same order as the taps are stored: TL, TR, BL, BR.
+        int tx = 26, ty = 26;
+        if (step == 1) { tx = W - 27; }
+        else if (step == 2) { ty = H - 27; }
+        else if (step == 3) { tx = W - 27; ty = H - 27; }
+        it.line(tx - 22, ty, tx + 22, ty, id(c_track));
+        it.line(tx, ty - 22, tx, ty + 22, id(c_track));
+        it.circle(tx, ty, 15, id(c_accent));
+        it.filled_circle(tx, ty, 5, id(c_accent));
+        return;
+      }
 
       const bool slider_up = (int32_t)(id(g_slider_until) - millis()) > 0;
       const float min_b = 0.15f;
@@ -456,6 +603,22 @@ display:
         }
       }
 
+# --- recalibrate without a laptop ----------------------------------------------
+# Wipes the stored mapping and restarts the four-tap procedure at full brightness.
+button:
+  - platform: template
+    name: "Recalibrate touch"
+    icon: mdi:gesture-tap
+    on_press:
+      - lambda: |-
+          id(g_cal_done) = false;
+          id(g_cal_step) = 0;
+          id(g_mode_applied) = false;
+          auto call = id(backlight).make_call();
+          call.set_brightness(1.0f);      // the calibration screen must be readable
+          call.set_save(false);
+          call.perform();
+
 # --- once a second ------------------------------------------------------------
 interval:
   - interval: 1s
@@ -467,6 +630,10 @@ interval:
           if (!t.is_valid())
             t = id(sntp_time).now();
           if (!t.is_valid()) return;
+
+          // While calibrating, the 100 % backlight set at boot is left alone -
+          // the day/night logic must not dim the calibration screen.
+          if (!id(g_cal_done)) return;
 
           // 22:00 -> 09:00 is night. Checked every second rather than with
           // on_time triggers, so a reboot or a late time sync still lands in
@@ -492,7 +659,7 @@ interval:
     then:
       - if:
           condition:
-            lambda: return (int32_t)(id(g_slider_until) - millis()) > 0;
+            lambda: return (int32_t)(id(g_slider_until) - millis()) > 0 || !id(g_cal_done);
           then:
             - component.update: tft
 
