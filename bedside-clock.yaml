@@ -209,6 +209,14 @@ globals:
     type: float
     restore_value: false
     initial_value: "0.5"
+  # Has the level for the current mode been pushed to the light since boot?
+  # Without this, booting straight into the day never applies the day level:
+  # the interval only reacts to a *change* of mode, and "day" is not a change
+  # from the default "not night".
+  - id: g_mode_applied
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 # --- touch -------------------------------------------------------------------
 # Resistive panel. The calibration numbers below are the usual starting values
@@ -330,11 +338,12 @@ display:
       } else {
         // ---------------- the clock ----------------
         // HA time if it has arrived, otherwise NTP, so a missing API link
-        // costs the weather but not the clock. The HA clock doubles as a link
-        // detector: its time only ever arrives over the API connection.
+        // costs the weather but not the clock. NOTE: a valid HA time does not
+        // prove an HA link - on_get_time_response accepts a time from any API
+        // client, and the ESPHome Device Builder answers those requests too. So
+        // this is used for the clock only, never as a link test.
         ESPTime t = id(ha_time).now();
-        const bool ha_link = t.is_valid();
-        if (!ha_link)
+        if (!t.is_valid())
           t = id(sntp_time).now();
         if (t.is_valid()) {
           // One string, centred. Arimo's space and colon have the same 28 px
@@ -438,13 +447,11 @@ display:
           // found" = the condition did not arrive either. Anything else is the
           // condition that DID arrive: link and entity are fine, only the
           // temperature attribute is missing, and what you see is that value.
-          const char *hint;
-          if (!ha_link)
-            hint = "no HA link";
-          else if (id(weather_condition).state.empty())
-            hint = "entity not found";
-          else
-            hint = id(weather_condition).state.c_str();
+          // No inference about the link here: report only what arrived. A
+          // condition word means the state made it and the attribute did not.
+          const char *hint = id(weather_condition).state.empty()
+                                 ? "no data from HA"
+                                 : id(weather_condition).state.c_str();
           it.print(W / 2, 212, id(f16), id(c_faint), TextAlign::TOP_CENTER, hint, id(c_bg));
         }
       }
@@ -465,8 +472,9 @@ interval:
           // on_time triggers, so a reboot or a late time sync still lands in
           // the right mode.
           bool night = (t.hour >= 22 || t.hour < 9);
-          if (night != id(g_night)) {
+          if (!id(g_mode_applied) || night != id(g_night)) {
             id(g_night) = night;
+            id(g_mode_applied) = true;
             float b = night ? id(g_night_bright) : id(g_day_bright);
             if (b < 0.15f) b = 0.15f;
             auto call = id(backlight).make_call();
