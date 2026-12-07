@@ -19,6 +19,9 @@
 substitutions:
   device_name: cyd-bedside-clock
   friendly_name: Bedside Clock
+  # Change these two if your setup differs.
+  weather_entity: weather.quebec_forecast
+  timezone: America/Toronto
 
 esphome:
   name: ${device_name}
@@ -58,11 +61,19 @@ wifi:
 captive_portal:
 
 # Time comes from Home Assistant, so the clock keeps the same timezone and DST
-# rules as everything else in the house. If HA is unreachable the panel shows
-# "syncing time" rather than a wrong one.
+# rules as everything else in the house. SNTP is a fallback: the HA time only
+# arrives once this device is linked to the ESPHome integration, and a clock
+# showing "syncing time" all evening is useless, so we ask an NTP server as well
+# and use whichever source is ready first.
 time:
   - platform: homeassistant
     id: ha_time
+  - platform: sntp
+    id: sntp_time
+    timezone: ${timezone}
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
 
 # --- data from Home Assistant ------------------------------------------------
 sensor:
@@ -70,7 +81,7 @@ sensor:
   # its state, so it has to be imported explicitly.
   - platform: homeassistant
     id: outside_temp
-    entity_id: weather.quebec_forecast
+    entity_id: ${weather_entity}
     attribute: temperature
     internal: true
 
@@ -78,7 +89,7 @@ text_sensor:
   # The state of a weather entity is its condition: sunny, cloudy, rainy, ...
   - platform: homeassistant
     id: weather_condition
-    entity_id: weather.quebec_forecast
+    entity_id: ${weather_entity}
     internal: true
 
 # --- SPI buses ---------------------------------------------------------------
@@ -218,7 +229,7 @@ touchscreen:
           const float min_b = 0.15f;                 // the readability floor
           float b = min_b + frac * (1.0f - min_b);
           id(g_drag_bright) = b;
-          id(g_slider_until) = millis() + 6000;
+          id(g_slider_until) = millis() + 5000;
           // set_save(false)/set_publish(false): a drag fires dozens of times a
           // second, and without this each event would write the light's restore
           // state to flash and push a state update to Home Assistant.
@@ -240,7 +251,7 @@ touchscreen:
             const float min_b = 0.15f;
             float b = min_b + frac * (1.0f - min_b);
             id(g_drag_bright) = b;
-            id(g_slider_until) = millis() + 6000;
+            id(g_slider_until) = millis() + 5000;
             auto call = id(backlight).make_call();
             call.set_brightness(b);
             call.set_save(false);
@@ -261,7 +272,7 @@ touchscreen:
           call.set_brightness(id(g_drag_bright));
           call.set_save(false);
           call.perform();
-          id(g_slider_until) = millis() + 1500;   // let the new level be seen
+          id(g_slider_until) = millis() + 5000;   // stay up 5 s after letting go
 
 # --- display -----------------------------------------------------------------
 display:
@@ -286,24 +297,34 @@ display:
         float cur = id(backlight).current_values.get_brightness();
         if (cur < min_b) cur = min_b;
 
-        it.print(W / 2, 26, id(f16), id(c_faint), TextAlign::TOP_CENTER, "BACKLIGHT", id(c_bg));
-
-        const int x0 = 24, x1 = W - 24, y0 = 92, h = 56;
-        it.filled_rectangle(x0, y0, x1 - x0, h, id(c_track));
-        int fill = (int)((x1 - x0) * (cur - min_b) / (1.0f - min_b));
-        if (fill < 6) fill = 6;
-        it.filled_rectangle(x0, y0, fill, h, id(c_accent));
+        // Heading first, value underneath it, bar last. Reading order top to
+        // bottom means the number stays visible when a finger is on the bar.
+        it.print(W / 2, 55, id(f16), id(c_faint), TextAlign::TOP_CENTER, "BACKLIGHT", id(c_bg));
 
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", (int)(cur * 100.0f + 0.5f));
-        it.print(W / 2, y0 + 15, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
+        it.print(W / 2, 77, id(f20), id(c_text), TextAlign::TOP_CENTER, pct, id(c_bg));
 
-        it.print(W / 2, y0 + h + 16, id(f16), id(c_dim), TextAlign::TOP_CENTER,
+        // A thin bar with a round knob sitting at the value, rather than a tall
+        // filled block.
+        const int x0 = 24, x1 = W - 24, y0 = 135, h = 14;
+        const int cy = y0 + h / 2;
+        it.filled_rectangle(x0, y0, x1 - x0, h, id(c_track));
+        int fill = (int)((x1 - x0) * (cur - min_b) / (1.0f - min_b));
+        if (fill < 1) fill = 1;
+        it.filled_rectangle(x0, y0, fill, h, id(c_accent));
+        it.filled_circle(x0 + fill, cy, 11, id(c_text));
+
+        it.print(W / 2, y0 + h + 20, id(f16), id(c_dim), TextAlign::TOP_CENTER,
                  id(g_night) ? "night level" : "day level", id(c_bg));
 
       } else {
         // ---------------- the clock ----------------
-        auto t = id(ha_time).now();
+        // HA time if it has arrived, otherwise NTP, so a missing API link
+        // costs the weather but not the clock.
+        ESPTime t = id(ha_time).now();
+        if (!t.is_valid())
+          t = id(sntp_time).now();
         if (t.is_valid()) {
           // One string, centred. Arimo's space and colon have the same 28 px
           // advance at this size, so swapping the colon for a space to blink it
@@ -399,7 +420,9 @@ interval:
       - lambda: |-
           id(g_colon) = !id(g_colon);   // the blink
 
-          auto t = id(ha_time).now();
+          ESPTime t = id(ha_time).now();
+          if (!t.is_valid())
+            t = id(sntp_time).now();
           if (!t.is_valid()) return;
 
           // 22:00 -> 09:00 is night. Checked every second rather than with

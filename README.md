@@ -15,11 +15,11 @@ More renders in `preview/`: `clock-night.png` (what the night level looks like),
 
 | | |
 |---|---|
-| Time | from Home Assistant, 24 h, `HH:MM` at 100 px |
+| Time | from Home Assistant, with NTP as a fallback, 24 h, `HH:MM` at 100 px |
 | Blink | the colon swaps for a space once a second — the clock looks alive without a seconds number |
 | Night | 22:00 → 09:00 uses the night level, 09:00 → 22:00 the day level |
 | Brightness | day and night levels are stored **separately** and survive reboots |
-| Slider | touch anywhere, drag to set the level of the mode you are in |
+| Slider | touch anywhere: a thin bar with a round knob appears, the % sits under the heading so your finger cannot hide it, and it stays up 5 s after you let go |
 | Floor | nothing below 15 %, so the panel can never be dimmed into unreadability |
 | Weather | icon + temperature from `weather.quebec_forecast` |
 
@@ -81,11 +81,30 @@ same block. If dragging vertically changes the brightness, swap with
 touchscreen are separate settings and both have to describe the same physical
 orientation.
 
+## Troubleshooting
+
+**`syncing time` and `--` for the temperature.** Both come from Home Assistant
+over the API, so this usually means the device is not linked to it yet:
+
+1. ESPHome logs should show
+   `[D][api.connection:...] Client 'Home Assistant' connected` within a few
+   seconds of boot. If that line never appears, open HA →
+   *Settings → Devices & Services → ESPHome*: the board may be sitting there as
+   a **Discovered** device waiting for *Configure*.
+2. The temperature needs a weather entity that actually exists. Check the exact
+   id under *Developer Tools → States* (`quebec`), and put it in
+   `substitutions: weather_entity:`. The condition state picks the icon; the
+   `temperature` attribute picks the number.
+
+The clock itself now works without HA — remove the `sntp` block only if you want
+it to depend on HA entirely.
+
 ## Notes and limits
 
-- **Time comes from HA**, so if HA is down or restarting the panel shows
-  `syncing time` instead of a wrong time. Changing to a local NTP clock is a
-  three-line edit (`time: platform: sntp, timezone: ...`), just ask.
+- **Two time sources.** HA is the primary so the panel follows the same clock
+  and DST rules as the house; SNTP (`timezone: ${timezone}`, default
+  `America/Toronto`) is used while HA has not sent a time yet. `syncing time`
+  means neither has answered, which in practice means no Wi-Fi.
 - Brightness is applied linearly (`gamma_correct: 1.0`) so "20 %" means 20 % PWM
   duty. Perceptually the low end looks brighter than the number suggests; that
   is why the floor is a percentage and not a raw duty cycle.
